@@ -68,3 +68,53 @@ test('Bearer destination errors and partial acceptances fail forwarding', async 
     await assert.rejects(() => client.forward(fruitsPayload), RenderForwardError);
   }
 });
+
+const kaamEnv = {
+  ...fruitsEnv,
+  TRACKER_API_TOKEN_FRUTOS: fakeToken,
+  TRACKER_COMPANIES: JSON.stringify(JSON.parse(fruitsEnv.TRACKER_COMPANIES).map(
+    (route) => ({ ...route, payloadFormat: 'kaam_json' }),
+  )),
+};
+
+test('KAAM wraps the complete packet in a JSON string and keeps the int64 ID across TCP resends', async () => {
+  const requests = [];
+  const client = createRenderClient(loadConfig(kaamEnv), { fetchImpl: async (url, request) => {
+    assert.equal(url, 'https://fruits.example/lecturas');
+    assert.equal(request.method, 'POST');
+    assert.equal(request.headers.authorization, `Bearer ${fakeToken}`);
+    const body = JSON.parse(request.body);
+    assert.deepEqual(Object.keys(body), ['id', 'json']);
+    assert.match(body.id, /^-[0-9]+$/);
+    assert.ok(BigInt(body.id) >= -(2n ** 63n));
+    requests.push(body);
+    return Response.json({ id: body.id }, { status: 201 });
+  } });
+  const resent = { ...fruitsPayload, packet: { ...fruitsPayload.packet, receivedAt: '2026-12-11T08:30:00Z' } };
+  await client.forward(fruitsPayload);
+  await client.forward(resent);
+  assert.equal(requests[0].json, JSON.stringify(fruitsPayload));
+  assert.equal(requests[1].json, JSON.stringify(resent));
+  assert.equal(requests[0].id, requests[1].id);
+});
+
+test('KAAM confirms a conflict only when the stored reading matches the tracker packet', async () => {
+  for (const samePacket of [true, false]) {
+    let requestId;
+    const client = createRenderClient(loadConfig(kaamEnv), { fetchImpl: async (url, request) => {
+      assert.equal(request.headers.authorization, `Bearer ${fakeToken}`);
+      if (request.method === 'POST') {
+        requestId = JSON.parse(request.body).id;
+        return new Response(null, { status: 409 });
+      }
+      assert.equal(request.method, 'GET');
+      assert.equal(url, `https://fruits.example/lecturas/${requestId}`);
+      const stored = samePacket ? fruitsPayload : { ...fruitsPayload, packet: { packetId: 'another-packet' } };
+      return Response.json({ id: requestId, json: JSON.stringify(stored) });
+    } });
+    if (samePacket) assert.deepEqual(await client.forward(fruitsPayload), { ok: true, accepted: 2 });
+    else await assert.rejects(() => client.forward(fruitsPayload), (error) => (
+      error instanceof RenderForwardError && error.cause?.message === 'Bearer destination returned HTTP 409'
+    ));
+  }
+});

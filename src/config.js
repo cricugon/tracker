@@ -54,7 +54,7 @@ function loadCompanyRoutes(env, allowHttp) {
   const routesByImei = new Map();
   const companyIds = new Set();
   for (const entry of companies) {
-    const { id, url, imeis, auth = 'hmac' } = entry ?? {};
+    const { id, url, imeis, auth = 'hmac', payloadFormat = 'tracker' } = entry ?? {};
     if (typeof id !== 'string' || !/^[a-z][a-z0-9_]*$/.test(id)) {
       throw new Error('TRACKER_COMPANIES company id must start with a lowercase letter and use only lowercase letters, digits or underscores');
     }
@@ -66,11 +66,14 @@ function loadCompanyRoutes(env, allowHttp) {
     if (auth !== 'hmac' && auth !== 'bearer') {
       throw new Error(`TRACKER_COMPANIES ${id}.auth must be hmac or bearer`);
     }
+    if (payloadFormat !== 'tracker' && !(payloadFormat === 'kaam_json' && auth === 'bearer')) {
+      throw new Error(`TRACKER_COMPANIES ${id}.payloadFormat must be tracker, or kaam_json with bearer authentication`);
+    }
 
     const destination = loadDestination(env, {
       url, urlLabel: `TRACKER_COMPANIES ${id}.url`, suffix: `_${id.toUpperCase()}`, allowHttp, auth,
     });
-    const route = Object.freeze({ ...destination, company: id });
+    const route = Object.freeze({ ...destination, company: id, payloadFormat });
     for (const imei of imeis) {
       if (routesByImei.has(imei)) {
         throw new Error(`TRACKER_COMPANIES has a duplicate IMEI in ${id} (already listed in ${routesByImei.get(imei).company})`);

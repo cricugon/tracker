@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { signBody } from './signature.js';
+import { sha256Hex, signBody } from './signature.js';
 
 export class RenderForwardError extends Error {
   constructor(message, options) { super(message, options); this.name = 'RenderForwardError'; }
@@ -8,8 +8,27 @@ export class RenderForwardError extends Error {
 export function createRenderClient(config, { fetchImpl = globalThis.fetch, logger } = {}) {
   if (typeof fetchImpl !== 'function') throw new TypeError('fetch implementation is required');
 
-  async function attempt(payload, destination) {
-    const rawBody = JSON.stringify(payload);
+  async function confirmKaamDuplicate(payload, url, headers, id) {
+    const lookup = new URL(url);
+    lookup.pathname = `${lookup.pathname.replace(/\/$/, '')}/${id}`;
+    const response = await fetchImpl(lookup.href, {
+      method: 'GET',
+      headers: { authorization: headers.authorization, accept: 'application/json' },
+      signal: AbortSignal.timeout(config.renderTimeoutMs),
+      redirect: 'error',
+    });
+    if (!response.ok) return false;
+    const stored = await response.json().catch(() => null);
+    let reading = stored?.json;
+    if (typeof reading === 'string') {
+      try { reading = JSON.parse(reading); }
+      catch { return false; }
+    }
+    return stored?.id === id && reading?.device?.imei === payload.device.imei
+      && reading?.packet?.packetId === payload.packet.packetId;
+  }
+
+  async function attempt(payload, destination, rawBody, kaamId) {
     const usesBearer = destination.auth === 'bearer';
     const headers = usesBearer
       ? { 'content-type': 'application/json', authorization: `Bearer ${destination.apiToken}` }
@@ -19,6 +38,9 @@ export function createRenderClient(config, { fetchImpl = globalThis.fetch, logge
       ...(config.routesByImei || usesBearer ? { redirect: 'error' } : {}),
     });
     if (usesBearer) {
+      if (response.status === 409 && kaamId && await confirmKaamDuplicate(payload, destination.renderUrl, headers, kaamId)) {
+        return { ok: true, accepted: payload.records.length };
+      }
       if (!response.ok) throw new RenderForwardError(`Bearer destination returned HTTP ${response.status}`);
       let body = null;
       if (response.headers.get('content-type')?.toLowerCase().includes('json')) {
@@ -45,9 +67,18 @@ export function createRenderClient(config, { fetchImpl = globalThis.fetch, logge
     async forward(payload) {
       const destination = config.routesByImei ? config.routesByImei.get(payload.device?.imei) : config;
       if (!destination) throw new RenderForwardError('IMEI is not assigned to a company');
+      const json = JSON.stringify(payload);
+      let rawBody = json;
+      let kaamId;
+      if (destination.payloadFormat === 'kaam_json') {
+        const digest = sha256Hex(`${payload.device.imei}:${payload.packet.packetId}`);
+        // Keep client-generated IDs negative and stable across retries and TCP resends.
+        kaamId = (-1n - (BigInt(`0x${digest.slice(0, 16)}`) >> 1n)).toString();
+        rawBody = JSON.stringify({ id: kaamId, json });
+      }
       let lastError;
       for (let attemptNumber = 0; attemptNumber <= config.renderMaxRetries; attemptNumber += 1) {
-        try { return await attempt(payload, destination); } catch (error) {
+        try { return await attempt(payload, destination, rawBody, kaamId); } catch (error) {
           lastError = error;
           logger?.warn('render_forward_failed', { company: destination.company, attempt: attemptNumber + 1, error: error.message });
           if (attemptNumber < config.renderMaxRetries) await delay(100 * (2 ** attemptNumber));

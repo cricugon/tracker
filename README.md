@@ -69,17 +69,18 @@ En Railway, cree la variable `TRACKER_COMPANIES` y pegue este JSON como valor:
 ```json
 [
   { "id": "budisa", "url": "https://budisa.onrender.com/tracker", "imeis": ["356000000000001", "356000000000002"] },
-  { "id": "frutos", "url": "https://coreplugin.nubekaam.dev/api/v1/sensorentidades/LecturaSensorica", "auth": "bearer", "imeis": ["356000000000003"] }
+  { "id": "frutos", "url": "https://coreplugin.nubekaam.dev/api/v1/sensorentidades/LecturaSensorica", "auth": "bearer", "payloadFormat": "kaam_json", "imeis": ["356000000000003"] }
 ]
 ```
 
 - Sustituya los IMEIs y la URL de ejemplo. Incluya los IMEIs actuales de Budisa en su lista antes de activar el modo por empresa. Cada IMEI puede aparecer una sola vez.
 - Para `auth: "hmac"` (valor predeterminado), configure el secreto que espera el receptor en `TRACKER_SHARED_SECRET_<EMPRESA>`, por ejemplo `TRACKER_SHARED_SECRET_BUDISA`. Configure `TRACKER_KEY_ID_<EMPRESA>` si el receptor usa un ID distinto de `gateway-v1`.
 - Para `auth: "bearer"`, guarde el token en `TRACKER_API_TOKEN_<EMPRESA>`, por ejemplo `TRACKER_API_TOKEN_FRUTOS`. Introduzca el token solo. El gateway añade `Authorization: Bearer <token>` al POST.
+- Para `LecturaSensorica`, configure `payloadFormat: "kaam_json"`. El POST contiene `id` como entero de 64 bits en formato decimal de texto y `json` como el paquete completo serializado en texto. El `id` se deriva del IMEI y el `packetId`. Ante un HTTP 409, el gateway consulta la lectura por `id` y confirma el envío únicamente si coincide con el mismo paquete e IMEI.
 - El ID de empresa se escribe en minúsculas y sirve para construir el sufijo de las variables en mayúsculas.
 - Redespliegue con el JSON y las credenciales de todas las empresas configuradas. En este modo, se rechazan los IMEIs ausentes del JSON aunque sigan en `ALLOWED_IMEIS`. Con `TRACKER_COMPANIES` sin configurar, se sigue usando la configuración de destino único.
 
-Cada URL debe apuntar al endpoint HTTPS final. El gateway envía el JSON completo del paquete a ambos tipos de receptor. En HMAC espera HTTP 2xx con `{ "ok": true, "accepted": N }`, donde `N` es el número de registros del paquete. En Bearer, incluido Frutos, el endpoint debe devolver HTTP 2xx al aceptar el paquete completo. Si devuelve `correcto: false`, `ok: false` o un `accepted` inferior o distinto al número enviado, se considera un fallo. Los reintentos van al destino de esa empresa. Los logs `imei_accepted` y `render_forward_success` incluyen `company`.
+Cada URL debe apuntar al endpoint HTTPS final. El gateway conserva el JSON completo del paquete. En HMAC espera HTTP 2xx con `{ "ok": true, "accepted": N }`, donde `N` es el número de registros del paquete. En Bearer, incluido Frutos, el endpoint debe devolver HTTP 2xx al aceptar el paquete completo. Si devuelve `correcto: false`, `ok: false` o un `accepted` distinto del número enviado, se considera un fallo. Los reintentos van al destino de esa empresa. Los logs `imei_accepted` y `render_forward_success` incluyen `company`.
 
 ## Desarrollo local y prueba completa
 
