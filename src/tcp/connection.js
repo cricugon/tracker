@@ -12,7 +12,7 @@ function writeAck(socket, count) {
 
 export function handleConnection(socket, { config, logger, metrics, activeDevices, renderClient }) {
   const context = {
-    state: 'WAITING_IMEI', imei: null,
+    state: 'WAITING_IMEI', imei: null, company: undefined,
     frameBuffer: new TeltonikaFrameBuffer({ maxAvlDataLength: config.maxAvlDataLength }),
     connectedAt: new Date(), lastActivityAt: new Date(), processing: false,
     drainRequested: false, closing: false, ended: false,
@@ -34,7 +34,7 @@ export function handleConnection(socket, { config, logger, metrics, activeDevice
     context.closing = true;
     metrics.packetsRejected += 1;
     if (event === 'invalid_crc') metrics.crcErrors += 1;
-    logger.warn(event, { imei: context.imei, error: error?.message });
+    logger.warn(event, { imei: context.imei, company: context.company, error: error?.message });
     if (!socket.destroyed) writeAck(socket, 0);
     closeAfterWrite();
   }
@@ -50,7 +50,10 @@ export function handleConnection(socket, { config, logger, metrics, activeDevice
 
   function acceptImei(imei) {
     logger.info('imei_received', { imei });
-    if (!validateImei(imei) || (config.allowedImeis.size && !config.allowedImeis.has(imei))) {
+    const company = config.routesByImei?.get(imei)?.company;
+    const allowed = config.routesByImei ? Boolean(company) : config.allowedImeis.size === 0 || config.allowedImeis.has(imei);
+    if (!validateImei(imei) || !allowed) {
+      context.closing = true;
       metrics.imeiRejected += 1;
       logger.warn('imei_rejected', { imei });
       socket.write(Buffer.from([0x00]));
@@ -63,10 +66,11 @@ export function handleConnection(socket, { config, logger, metrics, activeDevice
       previous.destroy();
     }
     context.imei = imei;
+    context.company = company;
     context.state = 'READY_FOR_AVL';
     activeDevices.set(imei, socket);
     socket.write(Buffer.from([0x01]));
-    logger.info('imei_accepted', { imei });
+    logger.info('imei_accepted', { imei, company });
     return true;
   }
 
@@ -112,13 +116,16 @@ export function handleConnection(socket, { config, logger, metrics, activeDevice
           parsedPacket: parsed,
           model: config.trackerModel,
         });
-        logger.info('render_forward_started', { imei: context.imei, packetId: parsed.packetId, records: parsed.recordCount });
+        const forwardLog = {
+          imei: context.imei, company: context.company, packetId: parsed.packetId, records: parsed.recordCount,
+        };
+        logger.info('render_forward_started', forwardLog);
         try {
           await renderClient.forward(payload);
           metrics.packetsForwarded += 1;
           metrics.recordsForwarded += parsed.recordCount;
           metrics.lastRenderSuccessAt = new Date().toISOString();
-          logger.info('render_forward_success', { imei: context.imei, packetId: parsed.packetId, records: parsed.recordCount });
+          logger.info('render_forward_success', forwardLog);
           const ack = writeAck(socket, parsed.recordCount);
           logger.info('teltonika_ack', { imei: context.imei, accepted: parsed.recordCount, ackHex: ack.toString('hex') });
         } catch (error) {

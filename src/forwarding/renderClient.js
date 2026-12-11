@@ -8,11 +8,12 @@ export class RenderForwardError extends Error {
 export function createRenderClient(config, { fetchImpl = globalThis.fetch, logger } = {}) {
   if (typeof fetchImpl !== 'function') throw new TypeError('fetch implementation is required');
 
-  async function attempt(payload) {
+  async function attempt(payload, destination) {
     const rawBody = JSON.stringify(payload);
-    const headers = signBody(rawBody, { secret: config.sharedSecret, keyId: config.trackerKeyId });
-    const response = await fetchImpl(config.renderUrl, {
+    const headers = signBody(rawBody, { secret: destination.sharedSecret, keyId: destination.trackerKeyId });
+    const response = await fetchImpl(destination.renderUrl, {
       method: 'POST', headers, body: rawBody, signal: AbortSignal.timeout(config.renderTimeoutMs),
+      ...(config.routesByImei ? { redirect: 'error' } : {}),
     });
     let body;
     try { body = await response.json(); } catch { throw new RenderForwardError(`Render returned non-JSON HTTP ${response.status}`); }
@@ -25,11 +26,13 @@ export function createRenderClient(config, { fetchImpl = globalThis.fetch, logge
 
   return {
     async forward(payload) {
+      const destination = config.routesByImei ? config.routesByImei.get(payload.device?.imei) : config;
+      if (!destination) throw new RenderForwardError('IMEI is not assigned to a company');
       let lastError;
       for (let attemptNumber = 0; attemptNumber <= config.renderMaxRetries; attemptNumber += 1) {
-        try { return await attempt(payload); } catch (error) {
+        try { return await attempt(payload, destination); } catch (error) {
           lastError = error;
-          logger?.warn('render_forward_failed', { attempt: attemptNumber + 1, error: error.message });
+          logger?.warn('render_forward_failed', { company: destination.company, attempt: attemptNumber + 1, error: error.message });
           if (attemptNumber < config.renderMaxRetries) await delay(100 * (2 ** attemptNumber));
         }
       }

@@ -8,7 +8,7 @@ import { createHealthServer } from './health/server.js';
 const config = loadConfig();
 const logger = createLogger({ level: config.logLevel, fullImei: config.logFullImei });
 const metrics = createMetrics();
-if (config.allowedImeis.size === 0) logger.warn('allowed_imeis_empty', { message: 'WARNING: ALLOWED_IMEIS is empty' });
+if (!config.routesByImei && config.allowedImeis.size === 0) logger.warn('allowed_imeis_empty', { message: 'WARNING: ALLOWED_IMEIS is empty' });
 const renderClient = createRenderClient(config, { logger });
 const { server: tcpServer, sockets } = createTcpServer({ config, logger, metrics, renderClient });
 const healthServer = createHealthServer(metrics);
