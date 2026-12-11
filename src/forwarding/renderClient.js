@@ -10,11 +10,28 @@ export function createRenderClient(config, { fetchImpl = globalThis.fetch, logge
 
   async function attempt(payload, destination) {
     const rawBody = JSON.stringify(payload);
-    const headers = signBody(rawBody, { secret: destination.sharedSecret, keyId: destination.trackerKeyId });
+    const usesBearer = destination.auth === 'bearer';
+    const headers = usesBearer
+      ? { 'content-type': 'application/json', authorization: `Bearer ${destination.apiToken}` }
+      : signBody(rawBody, { secret: destination.sharedSecret, keyId: destination.trackerKeyId });
     const response = await fetchImpl(destination.renderUrl, {
       method: 'POST', headers, body: rawBody, signal: AbortSignal.timeout(config.renderTimeoutMs),
-      ...(config.routesByImei ? { redirect: 'error' } : {}),
+      ...(config.routesByImei || usesBearer ? { redirect: 'error' } : {}),
     });
+    if (usesBearer) {
+      if (!response.ok) throw new RenderForwardError(`Bearer destination returned HTTP ${response.status}`);
+      let body = null;
+      if (response.headers.get('content-type')?.toLowerCase().includes('json')) {
+        const text = await response.text();
+        try { body = text.trim() ? JSON.parse(text) : null; }
+        catch { throw new RenderForwardError('Bearer destination returned invalid JSON'); }
+      }
+      if (body?.correcto === false || body?.ok === false
+        || (Object.hasOwn(body ?? {}, 'accepted') && body.accepted !== payload.records.length)) {
+        throw new RenderForwardError('Bearer destination did not confirm the entire packet');
+      }
+      return body;
+    }
     let body;
     try { body = await response.json(); } catch { throw new RenderForwardError(`Render returned non-JSON HTTP ${response.status}`); }
     if (!response.ok) throw new RenderForwardError(`Render returned HTTP ${response.status} (${body?.code || 'unknown'})`);

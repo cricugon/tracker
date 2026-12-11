@@ -17,13 +17,7 @@ function boolean(env, name, fallback = false) {
   throw new Error(`${name} must be true or false`);
 }
 
-function loadDestination(env, { url, urlLabel, suffix = '', allowHttp }) {
-  const secretName = `TRACKER_SHARED_SECRET${suffix}`;
-  const sharedSecret = env[secretName];
-  if (!sharedSecret?.trim() || sharedSecret.trim() === 'CHANGE_ME') {
-    throw new Error(`${secretName} must be configured and must not be CHANGE_ME`);
-  }
-
+function loadDestination(env, { url, urlLabel, suffix = '', allowHttp, auth = 'hmac' }) {
   const parsedUrl = typeof url === 'string' && URL.canParse(url) ? new URL(url) : null;
   if (!parsedUrl || parsedUrl.username || parsedUrl.password || parsedUrl.hash) {
     throw new Error(`${urlLabel} must be an absolute URL without credentials or a fragment`);
@@ -32,7 +26,21 @@ function loadDestination(env, { url, urlLabel, suffix = '', allowHttp }) {
     throw new Error(`${urlLabel} must use HTTPS (local HTTP requires ALLOW_INSECURE_RENDER_URL=true outside production)`);
   }
 
-  return { renderUrl: parsedUrl.href, sharedSecret, trackerKeyId: env[`TRACKER_KEY_ID${suffix}`] || 'gateway-v1' };
+  if (auth === 'bearer') {
+    const tokenName = `TRACKER_API_TOKEN${suffix}`;
+    const apiToken = env[tokenName]?.trim();
+    if (!apiToken || apiToken === 'CHANGE_ME' || !/^[A-Za-z0-9._~+/-]+=*$/.test(apiToken)) {
+      throw new Error(`${tokenName} must be configured with a Bearer token`);
+    }
+    return { renderUrl: parsedUrl.href, auth, apiToken };
+  }
+
+  const secretName = `TRACKER_SHARED_SECRET${suffix}`;
+  const sharedSecret = env[secretName];
+  if (!sharedSecret?.trim() || sharedSecret.trim() === 'CHANGE_ME') {
+    throw new Error(`${secretName} must be configured and must not be CHANGE_ME`);
+  }
+  return { renderUrl: parsedUrl.href, auth, sharedSecret, trackerKeyId: env[`TRACKER_KEY_ID${suffix}`] || 'gateway-v1' };
 }
 
 function loadCompanyRoutes(env, allowHttp) {
@@ -46,7 +54,7 @@ function loadCompanyRoutes(env, allowHttp) {
   const routesByImei = new Map();
   const companyIds = new Set();
   for (const entry of companies) {
-    const { id, url, imeis } = entry ?? {};
+    const { id, url, imeis, auth = 'hmac' } = entry ?? {};
     if (typeof id !== 'string' || !/^[a-z][a-z0-9_]*$/.test(id)) {
       throw new Error('TRACKER_COMPANIES company id must start with a lowercase letter and use only lowercase letters, digits or underscores');
     }
@@ -55,9 +63,12 @@ function loadCompanyRoutes(env, allowHttp) {
     if (!Array.isArray(imeis) || !imeis.every(validateImei)) {
       throw new Error(`TRACKER_COMPANIES ${id}.imeis must be an array of IMEI strings (14–17 digits)`);
     }
+    if (auth !== 'hmac' && auth !== 'bearer') {
+      throw new Error(`TRACKER_COMPANIES ${id}.auth must be hmac or bearer`);
+    }
 
     const destination = loadDestination(env, {
-      url, urlLabel: `TRACKER_COMPANIES ${id}.url`, suffix: `_${id.toUpperCase()}`, allowHttp,
+      url, urlLabel: `TRACKER_COMPANIES ${id}.url`, suffix: `_${id.toUpperCase()}`, allowHttp, auth,
     });
     const route = Object.freeze({ ...destination, company: id });
     for (const imei of imeis) {

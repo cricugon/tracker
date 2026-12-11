@@ -54,7 +54,7 @@ El proceso usa variables del entorno del sistema/Railway. `.env.example` es una 
 | `LOG_RAW_PACKETS` | `false` recomendado |
 | `ALLOW_INSECURE_RENDER_URL` | `false`; jamás se permite HTTP en producción |
 
-El arranque falla si el destino activo carece de credenciales válidas, si los puertos/límites son inválidos o si se configura una URL HTTP en producción. Para un nuevo receptor, genere el secreto y copie exactamente el mismo valor en Railway y en el receptor:
+El arranque falla si el destino activo carece de credenciales válidas, si los puertos/límites son inválidos o si se configura una URL HTTP en producción. Para un nuevo receptor HMAC, genere el secreto y copie exactamente el mismo valor en Railway y en el receptor:
 
 ```bash
 openssl rand -hex 32
@@ -69,16 +69,17 @@ En Railway, cree la variable `TRACKER_COMPANIES` y pegue este JSON como valor:
 ```json
 [
   { "id": "budisa", "url": "https://budisa.onrender.com/tracker", "imeis": ["356000000000001", "356000000000002"] },
-  { "id": "empresa_b", "url": "https://api.empresa-b.example/telemetria", "imeis": ["356000000000003"] }
+  { "id": "frutos", "url": "https://coreplugin.nubekaam.dev/api/v1/sensorentidades/LecturaSensorica", "auth": "bearer", "imeis": ["356000000000003"] }
 ]
 ```
 
 - Sustituya los IMEIs y la URL de ejemplo. Incluya los IMEIs actuales de Budisa en su lista antes de activar el modo por empresa. Cada IMEI puede aparecer una sola vez.
-- Configure `TRACKER_SHARED_SECRET_BUDISA` con el secreto que ya espera el receptor de Budisa y `TRACKER_SHARED_SECRET_EMPRESA_B` con el secreto del segundo receptor. El ID de empresa se escribe en minúsculas y sirve para construir el sufijo de estas variables en mayúsculas.
-- Si un receptor usa un ID de clave distinto de `gateway-v1`, configure `TRACKER_KEY_ID_BUDISA` o `TRACKER_KEY_ID_EMPRESA_B` según corresponda.
+- Para `auth: "hmac"` (valor predeterminado), configure el secreto que espera el receptor en `TRACKER_SHARED_SECRET_<EMPRESA>`, por ejemplo `TRACKER_SHARED_SECRET_BUDISA`. Configure `TRACKER_KEY_ID_<EMPRESA>` si el receptor usa un ID distinto de `gateway-v1`.
+- Para `auth: "bearer"`, guarde el token en `TRACKER_API_TOKEN_<EMPRESA>`, por ejemplo `TRACKER_API_TOKEN_FRUTOS`. Introduzca el token solo. El gateway añade `Authorization: Bearer <token>` al POST.
+- El ID de empresa se escribe en minúsculas y sirve para construir el sufijo de las variables en mayúsculas.
 - Redespliegue con el JSON y las credenciales de todas las empresas configuradas. En este modo, se rechazan los IMEIs ausentes del JSON aunque sigan en `ALLOWED_IMEIS`. Con `TRACKER_COMPANIES` sin configurar, se sigue usando la configuración de destino único.
 
-Cada URL debe apuntar al endpoint HTTPS final. El gateway envía el mismo JSON firmado y espera HTTP 2xx con `{ "ok": true, "accepted": N }`, donde `N` es el número de registros del paquete. Los reintentos van al destino de esa empresa. Los logs `imei_accepted` y `render_forward_success` incluyen `company`.
+Cada URL debe apuntar al endpoint HTTPS final. El gateway envía el JSON completo del paquete a ambos tipos de receptor. En HMAC espera HTTP 2xx con `{ "ok": true, "accepted": N }`, donde `N` es el número de registros del paquete. En Bearer, incluido Frutos, el endpoint debe devolver HTTP 2xx al aceptar el paquete completo. Si devuelve `correcto: false`, `ok: false` o un `accepted` inferior o distinto al número enviado, se considera un fallo. Los reintentos van al destino de esa empresa. Los logs `imei_accepted` y `render_forward_success` incluyen `company`.
 
 ## Desarrollo local y prueba completa
 
