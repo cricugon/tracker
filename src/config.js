@@ -1,5 +1,7 @@
 import { validateImei } from './teltonika/imei.js';
 
+const KAAM_READING_URL = 'https://coreplugin.nubekaam.dev/api/v1/sensorentidades/LecturaSensorica';
+
 function integer(env, name, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
   const raw = env[name];
   const value = raw === undefined || raw === '' ? fallback : Number(raw);
@@ -17,7 +19,7 @@ function boolean(env, name, fallback = false) {
   throw new Error(`${name} must be true or false`);
 }
 
-function loadDestination(env, { url, urlLabel, suffix = '', allowHttp, auth = 'hmac' }) {
+function loadDestination(env, { url, urlLabel, suffix = '', allowHttp, auth = 'hmac', payloadFormat }) {
   const parsedUrl = typeof url === 'string' && URL.canParse(url) ? new URL(url) : null;
   if (!parsedUrl || parsedUrl.username || parsedUrl.password || parsedUrl.hash) {
     throw new Error(`${urlLabel} must be an absolute URL without credentials or a fragment`);
@@ -32,7 +34,11 @@ function loadDestination(env, { url, urlLabel, suffix = '', allowHttp, auth = 'h
     if (!apiToken || apiToken === 'CHANGE_ME' || !/^[A-Za-z0-9._~+/-]+=*$/.test(apiToken)) {
       throw new Error(`${tokenName} must be configured with a Bearer token`);
     }
-    return { renderUrl: parsedUrl.href, auth, apiToken };
+    const readingUrl = `${parsedUrl.origin}${parsedUrl.pathname.replace(/\/$/, '')}`;
+    return {
+      renderUrl: parsedUrl.href, auth, apiToken,
+      payloadFormat: payloadFormat ?? (readingUrl === KAAM_READING_URL ? 'kaam_json' : 'tracker'),
+    };
   }
 
   const secretName = `TRACKER_SHARED_SECRET${suffix}`;
@@ -54,7 +60,7 @@ function loadCompanyRoutes(env, allowHttp) {
   const routesByImei = new Map();
   const companyIds = new Set();
   for (const entry of companies) {
-    const { id, url, imeis, auth = 'hmac', payloadFormat = 'tracker' } = entry ?? {};
+    const { id, url, imeis, auth = 'hmac', payloadFormat } = entry ?? {};
     if (typeof id !== 'string' || !/^[a-z][a-z0-9_]*$/.test(id)) {
       throw new Error('TRACKER_COMPANIES company id must start with a lowercase letter and use only lowercase letters, digits or underscores');
     }
@@ -66,14 +72,14 @@ function loadCompanyRoutes(env, allowHttp) {
     if (auth !== 'hmac' && auth !== 'bearer') {
       throw new Error(`TRACKER_COMPANIES ${id}.auth must be hmac or bearer`);
     }
-    if (payloadFormat !== 'tracker' && !(payloadFormat === 'kaam_json' && auth === 'bearer')) {
+    if (payloadFormat !== undefined && payloadFormat !== 'tracker' && !(payloadFormat === 'kaam_json' && auth === 'bearer')) {
       throw new Error(`TRACKER_COMPANIES ${id}.payloadFormat must be tracker, or kaam_json with bearer authentication`);
     }
 
     const destination = loadDestination(env, {
-      url, urlLabel: `TRACKER_COMPANIES ${id}.url`, suffix: `_${id.toUpperCase()}`, allowHttp, auth,
+      url, urlLabel: `TRACKER_COMPANIES ${id}.url`, suffix: `_${id.toUpperCase()}`, allowHttp, auth, payloadFormat,
     });
-    const route = Object.freeze({ ...destination, company: id, payloadFormat });
+    const route = Object.freeze({ ...destination, company: id });
     for (const imei of imeis) {
       if (routesByImei.has(imei)) {
         throw new Error(`TRACKER_COMPANIES has a duplicate IMEI in ${id} (already listed in ${routesByImei.get(imei).company})`);

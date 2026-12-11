@@ -39,6 +39,7 @@ const fruitsEnv = {
   ]),
 };
 const fakeToken = 'kaam_v1_test-only';
+const frutosUrl = 'https://coreplugin.nubekaam.dev/api/v1/sensorentidades/LecturaSensorica';
 
 test('sends the entire company packet with a Bearer token and accepts an empty success response', async () => {
   assert.throws(() => loadConfig(fruitsEnv), /TRACKER_API_TOKEN_FRUTOS/);
@@ -67,6 +68,32 @@ test('Bearer destination errors and partial acceptances fail forwarding', async 
     const client = createRenderClient(bearerConfig, { fetchImpl: async () => response });
     await assert.rejects(() => client.forward(fruitsPayload), RenderForwardError);
   }
+});
+
+test('uses the Frutos envelope with existing settings and logs safe API error metadata', async () => {
+  const config = loadConfig({
+    ...fruitsEnv,
+    TRACKER_API_TOKEN_FRUTOS: fakeToken,
+    TRACKER_COMPANIES: JSON.stringify([{ id: 'frutos', url: frutosUrl, imeis: [fruitsImei], auth: 'bearer' }]),
+  });
+  const warnings = [];
+  const traceId = 'c0ffee00-0000-4000-8000-0123456789ab';
+  const client = createRenderClient(config, {
+    logger: { warn: (...args) => warnings.push(args) },
+    fetchImpl: async (url, request) => {
+      assert.equal(url, frutosUrl);
+      assert.equal(request.headers.authorization, `Bearer ${fakeToken}`);
+      assert.equal(JSON.parse(request.body).json, JSON.stringify(fruitsPayload));
+      return Response.json({ error: { codigo: 'VALIDACION', mensaje: fakeToken } }, {
+        status: 400, headers: { 'x-kaam-trace-id': traceId },
+      });
+    },
+  });
+  await assert.rejects(() => client.forward(fruitsPayload), RenderForwardError);
+  assert.deepEqual(warnings, [['render_forward_failed', {
+    company: 'frutos', payloadFormat: 'kaam_json', attempt: 1,
+    error: 'Bearer destination returned HTTP 400', httpStatus: 400, remoteCode: 'VALIDACION', traceId,
+  }]]);
 });
 
 const kaamEnv = {

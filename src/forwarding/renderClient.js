@@ -41,7 +41,18 @@ export function createRenderClient(config, { fetchImpl = globalThis.fetch, logge
       if (response.status === 409 && kaamId && await confirmKaamDuplicate(payload, destination.renderUrl, headers, kaamId)) {
         return { ok: true, accepted: payload.records.length };
       }
-      if (!response.ok) throw new RenderForwardError(`Bearer destination returned HTTP ${response.status}`);
+      if (!response.ok) {
+        const remote = await response.json().catch(() => null);
+        const code = remote?.error?.codigo ?? remote?.code;
+        const traceId = response.headers.get('x-kaam-trace-id') ?? remote?.error?.idTrazabilidad;
+        const error = new RenderForwardError(`Bearer destination returned HTTP ${response.status}`);
+        error.httpStatus = response.status;
+        if (typeof code === 'string' && /^[A-Z][A-Z_0-9]{0,63}$/.test(code)) error.remoteCode = code;
+        if (typeof traceId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(traceId)) {
+          error.traceId = traceId;
+        }
+        throw error;
+      }
       let body = null;
       if (response.headers.get('content-type')?.toLowerCase().includes('json')) {
         const text = await response.text();
@@ -80,7 +91,11 @@ export function createRenderClient(config, { fetchImpl = globalThis.fetch, logge
       for (let attemptNumber = 0; attemptNumber <= config.renderMaxRetries; attemptNumber += 1) {
         try { return await attempt(payload, destination, rawBody, kaamId); } catch (error) {
           lastError = error;
-          logger?.warn('render_forward_failed', { company: destination.company, attempt: attemptNumber + 1, error: error.message });
+          logger?.warn('render_forward_failed', {
+            company: destination.company, payloadFormat: destination.payloadFormat ?? 'tracker',
+            attempt: attemptNumber + 1, error: error.message,
+            httpStatus: error.httpStatus, remoteCode: error.remoteCode, traceId: error.traceId,
+          });
           if (attemptNumber < config.renderMaxRetries) await delay(100 * (2 ** attemptNumber));
         }
       }

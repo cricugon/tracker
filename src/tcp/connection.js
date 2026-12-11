@@ -118,6 +118,7 @@ export function handleConnection(socket, { config, logger, metrics, activeDevice
         });
         const forwardLog = {
           imei: context.imei, company: context.company, packetId: parsed.packetId, records: parsed.recordCount,
+          payloadFormat: config.routesByImei?.get(context.imei)?.payloadFormat ?? 'tracker',
         };
         logger.info('render_forward_started', forwardLog);
         try {
